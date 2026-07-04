@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.env
+.env.local
+*.log
+
+# Android
+frontend/android/
+frontend/ios/
+*.keystore
+*.jks
+
+# Editor
+.vscode/
+.DS_Store

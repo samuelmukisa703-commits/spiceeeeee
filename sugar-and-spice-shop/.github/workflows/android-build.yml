@@ -1,0 +1,80 @@
+name: Android Build
+
+# Builds the CapacitorJS-wrapped app into a signed .aab/.apk.
+# Run manually, or automatically on version tags like "v1.2.0".
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*.*.*"
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Install JS deps
+        run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+        env:
+          VITE_API_URL: ${{ secrets.VITE_API_URL }}
+
+      - name: Add Android platform (first run only — safe if already present)
+        run: npx cap add android || true
+
+      - name: Sync Capacitor -> native Android project
+        run: npx cap sync android
+
+      # --- Signing: never commit a keystore. Store the .jks as a base64
+      # secret and reconstitute it at build time. ---
+      - name: Decode release keystore
+        working-directory: frontend/android
+        run: echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > release.keystore
+
+      - name: Write signing config for Gradle
+        working-directory: frontend/android
+        run: |
+          cat >> gradle.properties <<EOF
+          RELEASE_STORE_FILE=release.keystore
+          RELEASE_STORE_PASSWORD=${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD=${{ secrets.ANDROID_KEY_PASSWORD }}
+          EOF
+
+      - name: Build signed release AAB
+        working-directory: frontend/android
+        run: ./gradlew bundleRelease
+
+      - name: Build signed release APK (for direct install/testing)
+        working-directory: frontend/android
+        run: ./gradlew assembleRelease
+
+      - name: Clean up keystore from disk
+        if: always()
+        working-directory: frontend/android
+        run: rm -f release.keystore
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-${{ github.ref_name }}
+          path: |
+            frontend/android/app/build/outputs/bundle/release/*.aab
+            frontend/android/app/build/outputs/apk/release/*.apk
